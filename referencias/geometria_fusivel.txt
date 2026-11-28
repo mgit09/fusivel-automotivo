@@ -1,0 +1,126 @@
+Especificação geométrica do fusível
+
+1. Orientações gerais
+
+As três peças descritas a seguir compõem um único fusível, sem separação física entre elas. Portanto, todas devem ser consideradas unidas, formando uma única estrutura.
+
+A descrição geométrica utiliza o seguinte padrão:
+
+Distância percorrida (mm) < Direção do deslocamento (ângulo)
+
+- As distâncias são expressas em milímetros.
+- Os ângulos indicam a direção do deslocamento.
+- Podem ser utilizadas operações de subtração para determinar distâncias.
+- As indicações de deslocamentos marcados como sem desenhar servem apenas para posicionamento, não devendo gerar segmentos na geometria preenchida.
+
+2. Peça 1
+
+2.1. Contorno externo — parte preenchida
+
+O desenho começa na origem (0, 0). A partir dela, executar os seguintes deslocamentos, respeitando a ordem apresentada:
+
+1. (5,20 - 4,24) < 0° — sem desenhar.
+2. 4,20 < 0°.
+3. 4,0 < 90°.
+4. (5,20 - 4,60) < 180°.
+5. (14,62 - 4,0) < 90°.
+6. (4,60 - 2,85) < 180°.
+7. (18,0 - 14,62) < 90°.
+8. 1,5 < 180°.
+9. (18,0 - 16,6) < 270°.
+10. (2,85 - 1,5) < 180°.
+11. (16,6 - 1,1) < 270°.
+
+Fechamento: finalizar retornando à coordenada correspondente ao primeiro deslocamento, utilizando o ponto:
+
+(5,20 - 4,24), 0°.
+
+2.2. Geometria interna — região vazia
+
+A partir da origem (0, 0), construir a região vazia no meio da Peça 1, seguindo os deslocamentos abaixo:
+
+1. 1,18 < 0° — sem desenhar.
+2. 10 < 90° — sem desenhar.
+3. 1,6 < 90°.
+4. 1,25 < 0°.
+5. 1,6 < 270°.
+6. 1,25 < 180°.
+
+Os dois primeiros deslocamentos servem apenas para posicionamento. Os demais definem o contorno da região vazia.
+
+3. Peça 2
+
+3.1. Posicionamento e orientação
+
+A Peça 2 começa na coordenada (9,9; 11,05).
+
+O primeiro segmento (Reta 1) deve seguir na direção de 225°. A partir dele, a geometria deve acompanhar a parte interna da primeira curva, respeitando a sequência de retas e curvas descrita a seguir.
+
+A peça é composta por três segmentos retos e duas curvas de 180°, formando um percurso contínuo.
+
+3.2. Composição geométrica
+
+Reta 1
+
+- Comprimento: 4,35 mm.
+- Largura constante ao longo de todo o segmento: 0,70 mm.
+- Direção inicial: 225°.
+
+Curva 1
+
+- Ângulo de abertura: 180°.
+- Raio externo: 1,15 mm.
+- Raio interno: variável, devendo ser ajustado para acompanhar a variação de largura e manter a espessura adequada da peça.
+
+Reta 2
+
+- Comprimento: 3,20 mm.
+- Espessura constante ao longo de todo o segmento: 0,50 mm.
+
+Curva 2
+
+- Ângulo de abertura: 180°.
+- Raio externo: 1,15 mm.
+- Raio interno: variável, devendo ser ajustado conforme a variação de largura.
+
+Reta 3
+
+- Comprimento: 4,35 mm.
+- Largura constante ao longo de todo o segmento: 0,70 mm.
+
+3.3. Finalização
+
+A geometria deve terminar aproximadamente na coordenada (4,6; 11,8).
+
+Ajustar os parâmetros das curvas, se necessário, para garantir a continuidade geométrica e a conexão adequada com as demais peças.
+
+4. Peça 3
+
+A Peça 3 deve ser geometricamente idêntica à Peça 1, porém espelhada em relação ao eixo vertical.
+
+Para construí-la:
+
+1. Utilizar toda a geometria da Peça 1, incluindo o contorno externo e a região vazia interna.
+2. Espelhar todos os deslocamentos em relação ao eixo vertical.
+3. Inverter os sentidos horizontais dos deslocamentos, mantendo os deslocamentos verticais equivalentes.
+4. Inverter os ângulos conforme necessário para representar corretamente o espelhamento.
+
+Ponto de partida: diferentemente da Peça 1, que começa em (0, 0), a Peça 3 deve começar na coordenada (14,4; 0).
+
+Todos os demais passos devem reproduzir a geometria da Peça 1 após a aplicação do espelhamento.
+
+5. Considerações finais
+
+As três peças devem ser interpretadas como partes integrantes de um único fusível, formando uma estrutura contínua, sem separações físicas entre elas.
+
+É importante respeitar:
+
+- As coordenadas iniciais e finais indicadas.
+- A ordem dos deslocamentos de cada peça.
+- As operações de subtração nas distâncias.
+- As regiões preenchidas e vazias.
+- As espessuras especificadas para as retas.
+- Os raios externos e internos das curvas.
+- O espelhamento da Peça 3 em relação à Peça 1.
+
+Quando houver indicação de coordenadas aproximadas, pequenos ajustes geométricos poderão ser realizados para garantir o fechamento e a união adequada da estrutura.
