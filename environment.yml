@@ -1,0 +1,16 @@
+name: tc6
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - fenics-dolfinx>=0.9
+  - petsc=*=*real*
+  - mpich
+  - mpi4py
+  - petsc4py
+  - python-gmsh
+  - gmsh
+  - pyvista
+  - matplotlib
+  - numpy
+  - scipy
