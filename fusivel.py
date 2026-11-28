@@ -1,0 +1,145 @@
+import os
+import numpy as np
+import gmsh
+
+mm = 1e-3
+espessura = 0.65 * mm
+pasta_resultados = "resultados"
+
+largura_espelho = 14.4
+inicio_filamento = np.array([9.9, 11.05])
+angulo_filamento = 225.0
+comprimentos = (4.35, 3.20, 4.35)
+larguras = (0.70, 0.50, 0.70)
+raio_externo = 1.15
+extensao_filamento = 0.8
+
+malha_grossa = 0.5 * mm
+malha_fina = 0.1 * mm
+
+tag_dominio, tag_entrada, tag_saida, tag_livre = 1, 11, 12, 13
+
+
+def contorno_terminal(espelhar=False):
+    p = np.array([(0.96, 0), (5.16, 0), (5.16, 4.0), (4.56, 4.0), (4.56, 14.62), (2.81, 14.62), (2.81, 18.0), (1.31, 18.0), (1.31, 16.6), (-0.04, 16.6), (-0.04, 1.1)])
+    if espelhar: p[:, 0] = largura_espelho - p[:, 0]
+    return p
+
+
+def furo_terminal(espelhar=False):
+    p = np.array([(1.18, 10.0), (1.18, 11.6), (2.43, 11.6), (2.43, 10.0)])
+    if espelhar: p[:, 0] = largura_espelho - p[:, 0]
+    return p
+
+
+def arco(centro_s, centro_t, raio, ang_ini, ang_fim, n=24):
+    a = np.radians(np.linspace(ang_ini, ang_fim, n))
+    return np.c_[centro_s + raio * np.cos(a), centro_t + raio * np.sin(a)]
+
+
+def contorno_filamento():
+    l1, l2, l3 = comprimentos
+    w1, w2, w3 = larguras
+    r = raio_externo
+    s1 = extensao_filamento + l1
+    s2 = s1 - l2
+    s3 = s2 + l3 + extensao_filamento
+    t2_ext, t2_int = 2 * r, 2 * r - w2
+    t3_ext = t2_int + 2 * r
+    t3_int = t3_ext - w3
+    r_int1 = 0.5 * (t2_int - w1)
+    r_int2 = 0.5 * (t3_int - t2_ext)
+    pts = np.array([
+        (0, 0), (s1, 0), *arco(s1, r, r, -90, 90)[1:], (s2, t2_ext),
+        *arco(s2, t2_ext + r_int2, r_int2, -90, -270)[1:], (s3, t3_int), (s3, t3_ext), (s2, t3_ext),
+        *arco(s2, t3_ext - r, r, 90, 270)[1:], (s1, t2_int),
+        *arco(s1, w1 + r_int1, r_int1, 90, -90)[1:], (0, w1),
+    ])
+    u = np.array([np.cos(np.radians(angulo_filamento)), np.sin(np.radians(angulo_filamento))])
+    d = np.array([u[1], -u[0]])
+    origem = inicio_filamento - (w1 / 2) * d - extensao_filamento * u
+    return origem + pts[:, [0]] * u + pts[:, [1]] * d
+
+
+def poligono_gmsh(pts):
+    ids_p = [gmsh.model.occ.addPoint(x * mm, y * mm, 0) for x, y in pts]
+    ids_l = [gmsh.model.occ.addLine(ids_p[i], ids_p[(i + 1) % len(ids_p)]) for i in range(len(ids_p))]
+    return gmsh.model.occ.addPlaneSurface([gmsh.model.occ.addCurveLoop(ids_l)])
+
+
+def curvas_na_caixa(x0, x1, y0, y1, tol=1e-7):
+    return [t for _, t in gmsh.model.getEntitiesInBoundingBox(x0 * mm - tol, y0 * mm - tol, -tol, x1 * mm + tol, y1 * mm + tol, tol, 1)]
+
+
+def gerar_malha():
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.model.add("fusivel")
+    terminais = []
+    for espelhar in (False, True):
+        s = poligono_gmsh(contorno_terminal(espelhar))
+        f = poligono_gmsh(furo_terminal(espelhar))
+        terminais.append(gmsh.model.occ.cut([(2, s)], [(2, f)])[0][0])
+    filamento = (2, poligono_gmsh(contorno_filamento()))
+    gmsh.model.occ.fuse(terminais[:1], terminais[1:] + [filamento])
+    gmsh.model.occ.synchronize()
+
+    superficies = [t for _, t in gmsh.model.getEntities(2)]
+    entrada = curvas_na_caixa(0.96, 5.16, 0, 0)
+    saida = curvas_na_caixa(largura_espelho - 5.16, largura_espelho - 0.96, 0, 0)
+    fronteira = [t for _, t in gmsh.model.getBoundary([(2, s) for s in superficies], combined=True, oriented=False)]
+    livre = [t for t in fronteira if t not in entrada + saida]
+    gmsh.model.addPhysicalGroup(2, superficies, tag_dominio, "fusivel")
+    gmsh.model.addPhysicalGroup(1, entrada, tag_entrada, "entrada")
+    gmsh.model.addPhysicalGroup(1, saida, tag_saida, "saida")
+    gmsh.model.addPhysicalGroup(1, livre, tag_livre, "livre")
+
+    campo = gmsh.model.mesh.field.add("Box")
+    for chave, valor in dict(VIn=malha_fina, VOut=malha_grossa, XMin=4.3 * mm, XMax=10.2 * mm, YMin=7.0 * mm, YMax=13.4 * mm, Thickness=1.0 * mm).items():
+        gmsh.model.mesh.field.setNumber(campo, chave, valor)
+    gmsh.model.mesh.field.setAsBackgroundMesh(campo)
+    gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
+    gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+    gmsh.model.mesh.generate(2)
+
+
+def carregar_dominio():
+    from mpi4py import MPI
+    try:
+        from dolfinx.io import gmsh as gmshio
+    except ImportError:
+        from dolfinx.io import gmshio
+    resultado = gmshio.model_to_mesh(gmsh.model, MPI.COMM_WORLD, 0, gdim=2)
+    if hasattr(resultado, "mesh"): return resultado.mesh, resultado.cell_tags, resultado.facet_tags
+    return resultado
+
+
+def plotar_malha(dominio, arquivo):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    xy = dominio.geometry.x[:, :2] / mm
+    tri = dominio.geometry.dofmap
+    fig, ax = plt.subplots(figsize=(7, 8))
+    ax.triplot(xy[:, 0], xy[:, 1], tri, lw=0.2)
+    ax.set_aspect("equal"); ax.set_xlabel("x [mm]"); ax.set_ylabel("y [mm]")
+    fig.savefig(arquivo, dpi=150, bbox_inches="tight")
+
+
+if __name__ == "__main__":
+    import ufl
+    from mpi4py import MPI
+    from dolfinx import fem, io
+    os.makedirs(pasta_resultados, exist_ok=True)
+    gerar_malha()
+    dominio, tags_celula, tags_face = carregar_dominio()
+    gmsh.finalize()
+    dx, ds = ufl.Measure("dx", dominio), ufl.Measure("ds", dominio, subdomain_data=tags_face)
+    um = fem.Constant(dominio, 1.0)
+    integral = lambda forma: dominio.comm.allreduce(fem.assemble_scalar(fem.form(forma)), op=MPI.SUM)
+    print(f"nos: {dominio.geometry.x.shape[0]}  elementos: {dominio.topology.index_map(2).size_local}")
+    print(f"area [mm2]: {integral(um * dx) / mm**2:.3f}")
+    print(f"comprimento entrada [mm]: {integral(um * ds(tag_entrada)) / mm:.3f}  saida [mm]: {integral(um * ds(tag_saida)) / mm:.3f}")
+    plotar_malha(dominio, f"{pasta_resultados}/malha.png")
+    with io.XDMFFile(dominio.comm, f"{pasta_resultados}/malha.xdmf", "w") as arq:
+        arq.write_mesh(dominio)
