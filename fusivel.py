@@ -137,7 +137,10 @@ def plotar_malha(dominio, arquivo):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     xy = dominio.geometry.x[:, :2] / mm
-    tri = dominio.geometry.dofmap
+    try:
+        tri = dominio.geometry.dofmaps[0]
+    except (AttributeError, TypeError):
+        tri = dominio.geometry.dofmap
     fig, ax = plt.subplots(figsize=(7, 8))
     ax.triplot(xy[:, 0], xy[:, 1], tri, lw=0.2)
     ax.set_aspect("equal"); ax.set_xlabel("x [mm]"); ax.set_ylabel("y [mm]")
@@ -185,6 +188,16 @@ def calcular_joule(dominio, sigma, phi):
     return f
 
 
+def exportar_pos(arquivo, campos, xy, tri):
+    with open(arquivo, "w") as a:
+        for nome, valores in campos.items():
+            a.write(f'View "{nome}" {{\n')
+            for celula, v in zip(tri, valores):
+                coords = ",".join(f"{x:.6e},{y:.6e},0" for x, y in xy[celula])
+                a.write(f"ST({coords}){{{','.join(f'{q:.6e}' for q in v)}}};\n")
+            a.write("};\n")
+
+
 def plotar_campo(valores, arquivo, rotulo, por_celula=False):
     import matplotlib
     matplotlib.use("Agg")
@@ -201,7 +214,8 @@ def plotar_campo(valores, arquivo, rotulo, por_celula=False):
 
 if __name__ == "__main__":
     import ufl
-    from dolfinx import fem, io, default_scalar_type as escalar
+    import numpy as np
+    from dolfinx import fem, default_scalar_type as escalar
     os.makedirs(pasta_resultados, exist_ok=True)
     gerar_malha()
     dominio, tags_celula, tags_face = carregar_dominio()
@@ -215,8 +229,9 @@ if __name__ == "__main__":
     sigma = fem.Constant(dominio, escalar(condutividade(temperatura_ambiente)))
     V, phi, j_entrada = resolver_eletrico(dominio, tags_face, sigma, corrente_nominal)
     f_joule = calcular_joule(dominio, sigma, phi)
-    n = ufl.FacetNormal(dominio)
-    corrente_saida = espessura * integrar(dominio, -sigma * ufl.dot(ufl.grad(phi), n) * ds(tag_saida))
+    w_saida = fem.Function(V)
+    w_saida.x.array[fem.locate_dofs_topological(V, dominio.topology.dim - 1, tags_face.find(tag_saida))] = 1.0
+    corrente_saida = -espessura * integrar(dominio, sigma * ufl.dot(ufl.grad(phi), ufl.grad(w_saida)) * dx)
     potencia_joule = espessura * integrar(dominio, f_joule * dx)
     potencia_fronteira = espessura * integrar(dominio, j_entrada * phi * ds(tag_entrada))
     print(f"corrente imposta: {corrente_nominal:.4f} A  corrente na saida: {corrente_saida:.4f} A")
@@ -224,9 +239,7 @@ if __name__ == "__main__":
     print(f"potencia joule: {potencia_joule:.5f} W  potencia na fronteira: {potencia_fronteira:.5f} W  f max: {f_joule.x.array.max():.4e} W/m3")
 
     xy, tri = V.tabulate_dof_coordinates()[:, :2], V.dofmap.list
+    f_celula = f_joule.x.array[f_joule.function_space.dofmap.list[:, 0]]
     plotar_campo(dict(xy=xy, tri=tri, z=phi.x.array), f"{pasta_resultados}/potencial.png", "phi [V]")
-    plotar_campo(dict(xy=xy, tri=tri, z=f_joule.x.array[f_joule.function_space.dofmap.list[:, 0]]), f"{pasta_resultados}/fonte_joule.png", "f [W/m3]", por_celula=True)
-    with io.XDMFFile(dominio.comm, f"{pasta_resultados}/eletrico.xdmf", "w") as arq:
-        arq.write_mesh(dominio)
-        arq.write_function(phi, 0.0)
-        arq.write_function(f_joule, 0.0)
+    plotar_campo(dict(xy=xy, tri=tri, z=f_celula), f"{pasta_resultados}/fonte_joule.png", "f [W/m3]", por_celula=True)
+    exportar_pos(f"{pasta_resultados}/campos.pos", {"phi": phi.x.array[tri], "f_joule": np.repeat(f_celula[:, None], 3, axis=1)}, xy, tri)
