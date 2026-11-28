@@ -4,6 +4,21 @@ import gmsh
 
 mm = 1e-3
 espessura = 0.65 * mm
+
+# estanho (puro, beta)
+resistividade_ref = 115e-9
+temperatura_ref = 273.15
+alfa = 4.2e-3
+condutividade_termica = 66.8
+densidade = 7310.0
+calor_especifico = 27.112 / 0.11871
+temperatura_fusao = 505.08
+
+# operacao
+temperatura_ambiente = 298.15
+coef_conveccao = 10.0
+corrente_nominal = 15.0
+
 pasta_resultados = "resultados"
 
 largura_espelho = 14.4
@@ -18,6 +33,10 @@ malha_grossa = 0.5 * mm
 malha_fina = 0.1 * mm
 
 tag_dominio, tag_entrada, tag_saida, tag_livre = 1, 11, 12, 13
+
+
+def condutividade(temperatura):
+    return 1.0 / (resistividade_ref * (1.0 + alfa * (temperatura - temperatura_ref)))
 
 
 def contorno_terminal(espelhar=False):
