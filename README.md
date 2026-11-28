@@ -93,7 +93,11 @@ conda activate tc6
 python fusivel.py
 ```
 
-Os resultados são salvos em `resultados/` e podem ser abertos no ParaView.
+Os resultados são salvos em `resultados/` e podem ser abertos no Gmsh. Rode:
+
+```bash
+gmsh resultados/malha.msh
+```
 
 ## Etapas do trabalho
 
