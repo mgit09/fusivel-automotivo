@@ -16,10 +16,8 @@ fusivel-automotivo/
 ├── README.md
 ├── environment.yml          # ambiente conda (tc6)
 ├── fusivel.py               # geometria, malha, problema elétrico, térmico, acoplamento e gráficos
-├── geometria_fusivel.txt    # especificação geométrica
-├── referencias/             # enunciado, datasheet, notebook da aula
-├── resultados/              # saídas geradas (xdmf, png, csv)
-└── relatorio/               # relatório final em PDF
+├── referencias/             # enunciado, datasheet, etc
+├── resultados/              # saídas geradas (msh, png, etc)
 ```
 
 ## Dimensões do fusível
@@ -96,7 +94,11 @@ python fusivel.py
 Os resultados são salvos em `resultados/` e podem ser abertos no Gmsh. Rode:
 
 ```bash
+# Só a malha:
 gmsh resultados/malha.msh
+
+# OU, a malha com os campos:
+gmsh resultados/malha.msh resultados/campos.pos 
 ```
 
 ## Etapas do trabalho
