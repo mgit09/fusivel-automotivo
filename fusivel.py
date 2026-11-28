@@ -18,7 +18,6 @@ temperatura_fusao = 505.08
 temperatura_ambiente = 298.15
 coef_conveccao = 10.0
 corrente_nominal = 15.0
-
 pasta_resultados = "resultados"
 
 largura_espelho = 14.4
@@ -145,21 +144,89 @@ def plotar_malha(dominio, arquivo):
     fig.savefig(arquivo, dpi=150, bbox_inches="tight")
 
 
+def integrar(dominio, expressao):
+    from mpi4py import MPI
+    from dolfinx import fem
+    return dominio.comm.allreduce(fem.assemble_scalar(fem.form(expressao)), op=MPI.SUM)
+
+
+def resolver_eletrico(dominio, tags_face, sigma, corrente):
+    import ufl
+    from dolfinx import fem, default_scalar_type as escalar
+    from dolfinx.fem.petsc import LinearProblem
+    V = fem.functionspace(dominio, ("Lagrange", 1))
+    dx, ds = ufl.Measure("dx", dominio), ufl.Measure("ds", dominio, subdomain_data=tags_face)
+    um = fem.Constant(dominio, escalar(1.0))
+    j_entrada = corrente / (integrar(dominio, um * ds(tag_entrada)) * espessura)
+    phi_tentativa, w = ufl.TrialFunction(V), ufl.TestFunction(V)
+    a = sigma * ufl.dot(ufl.grad(phi_tentativa), ufl.grad(w)) * dx
+    L = fem.Constant(dominio, escalar(j_entrada)) * w * ds(tag_entrada)
+    dofs_saida = fem.locate_dofs_topological(V, dominio.topology.dim - 1, tags_face.find(tag_saida))
+    bc = fem.dirichletbc(escalar(0.0), dofs_saida, V)
+    opcoes = {"ksp_type": "preonly", "pc_type": "lu"}
+    try:
+        problema = LinearProblem(a, L, bcs=[bc], petsc_options=opcoes, petsc_options_prefix="eletrico_")
+    except TypeError:
+        problema = LinearProblem(a, L, bcs=[bc], petsc_options=opcoes)
+    phi = problema.solve()
+    phi.name = "phi"
+    return V, phi, j_entrada
+
+
+def calcular_joule(dominio, sigma, phi):
+    import ufl
+    from dolfinx import fem
+    V0 = fem.functionspace(dominio, ("DG", 0))
+    pontos = V0.element.interpolation_points
+    pontos = pontos() if callable(pontos) else pontos
+    f = fem.Function(V0)
+    f.name = "f_joule"
+    f.interpolate(fem.Expression(sigma * ufl.dot(ufl.grad(phi), ufl.grad(phi)), pontos))
+    return f
+
+
+def plotar_campo(valores, arquivo, rotulo, por_celula=False):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import matplotlib.tri as mtri
+    xy = valores["xy"] / mm
+    tri = mtri.Triangulation(xy[:, 0], xy[:, 1], valores["tri"])
+    fig, ax = plt.subplots(figsize=(7, 8))
+    grafico = ax.tripcolor(tri, facecolors=valores["z"]) if por_celula else ax.tripcolor(tri, valores["z"], shading="gouraud")
+    fig.colorbar(grafico, ax=ax, label=rotulo)
+    ax.set_aspect("equal"); ax.set_xlabel("x [mm]"); ax.set_ylabel("y [mm]")
+    fig.savefig(arquivo, dpi=150, bbox_inches="tight")
+
+
 if __name__ == "__main__":
     import ufl
-    from mpi4py import MPI
-    from dolfinx import fem, io
+    from dolfinx import fem, io, default_scalar_type as escalar
     os.makedirs(pasta_resultados, exist_ok=True)
     gerar_malha()
     dominio, tags_celula, tags_face = carregar_dominio()
     gmsh.write(f"{pasta_resultados}/malha.msh")
     gmsh.finalize()
     dx, ds = ufl.Measure("dx", dominio), ufl.Measure("ds", dominio, subdomain_data=tags_face)
-    um = fem.Constant(dominio, 1.0)
-    integral = lambda forma: dominio.comm.allreduce(fem.assemble_scalar(fem.form(forma)), op=MPI.SUM)
-    print(f"nos: {dominio.geometry.x.shape[0]}  elementos: {dominio.topology.index_map(2).size_local}")
-    print(f"area [mm2]: {integral(um * dx) / mm**2:.3f}")
-    print(f"comprimento entrada [mm]: {integral(um * ds(tag_entrada)) / mm:.3f}  saida [mm]: {integral(um * ds(tag_saida)) / mm:.3f}")
+    um = fem.Constant(dominio, escalar(1.0))
+    print(f"nos: {dominio.geometry.x.shape[0]}  area [mm2]: {integrar(dominio, um * dx) / mm**2:.3f}")
     plotar_malha(dominio, f"{pasta_resultados}/malha.png")
-    with io.XDMFFile(dominio.comm, f"{pasta_resultados}/malha.xdmf", "w") as arq:
+
+    sigma = fem.Constant(dominio, escalar(condutividade(temperatura_ambiente)))
+    V, phi, j_entrada = resolver_eletrico(dominio, tags_face, sigma, corrente_nominal)
+    f_joule = calcular_joule(dominio, sigma, phi)
+    n = ufl.FacetNormal(dominio)
+    corrente_saida = espessura * integrar(dominio, -sigma * ufl.dot(ufl.grad(phi), n) * ds(tag_saida))
+    potencia_joule = espessura * integrar(dominio, f_joule * dx)
+    potencia_fronteira = espessura * integrar(dominio, j_entrada * phi * ds(tag_entrada))
+    print(f"corrente imposta: {corrente_nominal:.4f} A  corrente na saida: {corrente_saida:.4f} A")
+    print(f"phi max: {phi.x.array.max() * 1e3:.4f} mV  resistencia: {potencia_joule / corrente_nominal**2 * 1e3:.4f} mohm")
+    print(f"potencia joule: {potencia_joule:.5f} W  potencia na fronteira: {potencia_fronteira:.5f} W  f max: {f_joule.x.array.max():.4e} W/m3")
+
+    xy, tri = V.tabulate_dof_coordinates()[:, :2], V.dofmap.list
+    plotar_campo(dict(xy=xy, tri=tri, z=phi.x.array), f"{pasta_resultados}/potencial.png", "phi [V]")
+    plotar_campo(dict(xy=xy, tri=tri, z=f_joule.x.array[f_joule.function_space.dofmap.list[:, 0]]), f"{pasta_resultados}/fonte_joule.png", "f [W/m3]", por_celula=True)
+    with io.XDMFFile(dominio.comm, f"{pasta_resultados}/eletrico.xdmf", "w") as arq:
         arq.write_mesh(dominio)
+        arq.write_function(phi, 0.0)
+        arq.write_function(f_joule, 0.0)
