@@ -1,4 +1,4 @@
-# fusivel-automotivo
+# Fusível Automotivo
 
 Simulação termoelétrica fracamente acoplada de um fusível automotivo (ATOF, estanho) com FEniCSx. Trabalho Computacional 6 de Modelagem e Simulação Multifísica (UFMG).
 
