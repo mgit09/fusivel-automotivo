@@ -133,6 +133,7 @@ if __name__ == "__main__":
     os.makedirs(pasta_resultados, exist_ok=True)
     gerar_malha()
     dominio, tags_celula, tags_face = carregar_dominio()
+    gmsh.write(f"{pasta_resultados}/malha.msh")
     gmsh.finalize()
     dx, ds = ufl.Measure("dx", dominio), ufl.Measure("ds", dominio, subdomain_data=tags_face)
     um = fem.Constant(dominio, 1.0)
