@@ -17,11 +17,13 @@ temperatura_fusao = 505.08
 # operacao
 temperatura_ambiente = 298.15
 coef_conveccao = 10.0
-corrente_nominal = 15.0
-passo_tempo = 0.05
-tempo_final = 20.0
-passo_saida = 4
+corrente_nominal = 40.0
+passo_tempo_ref = 0.004
+tempo_maximo = 10.0
+passo_saida = 1
 tolerancia_sigma = 0.01
+multiplos_corrente = [1.0, 1.2, 1.35, 1.6, 2.0, 2.5, 3.5, 5.0, 6.0]
+janelas_datasheet = {1.35: (0.75, 600.0), 1.60: (0.25, 50.0), 2.00: (0.15, 5.0), 3.50: (0.08, 0.5), 6.00: (0.0, 0.15)}
 pasta_resultados = "resultados"
 
 largura_espelho = 14.4
@@ -192,9 +194,9 @@ def calcular_joule(dominio, sigma, phi):
     return f
 
 
-def exportar_pos(arquivo, campos, xy, tri, tempos=None):
+def exportar_pos(arquivo, campos, xy, tri):
     with open(arquivo, "w") as a:
-        for nome, valores in campos.items():
+        for nome, (valores, tempos) in campos.items():
             valores = np.asarray(valores)
             if valores.ndim == 2: valores = valores[None]
             a.write(f'View "{nome}" {{\n')
@@ -205,18 +207,19 @@ def exportar_pos(arquivo, campos, xy, tri, tempos=None):
             a.write("};\n")
 
 
-def simular_termico(dominio, tags_face, f_joule, acoplado=False, tolerancia=tolerancia_sigma):
+def simular_termico(dominio, tags_face, f_joule, corrente, acoplado=False, tolerancia=tolerancia_sigma, guardar_quadros=False):
     import ufl
     from dolfinx import fem, default_scalar_type as escalar
     from dolfinx.fem.petsc import LinearProblem
+    passo = passo_tempo_ref * (corrente_nominal / corrente) ** 2
     V = fem.functionspace(dominio, ("Lagrange", 1))
     dx, ds = ufl.Measure("dx", dominio), ufl.Measure("ds", dominio, subdomain_data=tags_face)
     T_ant, T_novo, f_atual = fem.Function(V), fem.Function(V), fem.Function(f_joule.function_space)
-    f_atual.x.array[:] = f_joule.x.array
+    f_atual.x.array[:] = f_joule.x.array * (corrente / corrente_nominal) ** 2
     T_ant.x.array[:] = temperatura_ambiente
     T_novo.x.array[:] = temperatura_ambiente
     T, v = ufl.TrialFunction(V), ufl.TestFunction(V)
-    c, perda = densidade * calor_especifico / passo_tempo, 2.0 * coef_conveccao / espessura
+    c, perda = densidade * calor_especifico / passo, 2.0 * coef_conveccao / espessura
     a = (c * T * v + condutividade_termica * ufl.dot(ufl.grad(T), ufl.grad(v)) + perda * T * v) * dx + coef_conveccao * T * v * ds(tag_livre)
     L = (c * T_ant * v + f_atual * v + perda * temperatura_ambiente * v) * dx + coef_conveccao * temperatura_ambiente * v * ds(tag_livre)
     facetas_contato = np.concatenate([tags_face.find(tag_entrada), tags_face.find(tag_saida)])
@@ -226,22 +229,25 @@ def simular_termico(dominio, tags_face, f_joule, acoplado=False, tolerancia=tole
         problema = LinearProblem(a, L, bcs=[bc], u=T_novo, petsc_options=opcoes, petsc_options_prefix="termico_")
     except TypeError:
         problema = LinearProblem(a, L, bcs=[bc], u=T_novo, petsc_options=opcoes)
-    tempos, t_max, quadros = [0.0], [temperatura_ambiente], [T_novo.x.array.copy()]
+    tempos, t_max = [0.0], [temperatura_ambiente]
+    quadros = [T_novo.x.array.copy()] if guardar_quadros else []
     sigma_ref, reavaliacoes, tempo_fusao = condutividade(T_novo.x.array.copy()), 0, None
-    for passo in range(1, int(round(tempo_final / passo_tempo)) + 1):
+    for n in range(1, int(round(tempo_maximo / passo)) + 1):
         if acoplado:
             sigma_atual = condutividade(T_novo.x.array)
             if np.max(np.abs(sigma_atual - sigma_ref) / sigma_ref) > tolerancia:
                 sigma_t = condutividade(T_novo)
-                _, phi_t, _ = resolver_eletrico(dominio, tags_face, sigma_t, corrente_nominal)
+                _, phi_t, _ = resolver_eletrico(dominio, tags_face, sigma_t, corrente)
                 f_atual.x.array[:] = calcular_joule(dominio, sigma_t, phi_t).x.array
                 sigma_ref, reavaliacoes = sigma_atual, reavaliacoes + 1
         problema.solve()
         T_ant.x.array[:] = T_novo.x.array
-        tempos.append(passo * passo_tempo)
+        tempos.append(n * passo)
         t_max.append(T_novo.x.array.max())
-        if tempo_fusao is None and t_max[-1] >= temperatura_fusao: tempo_fusao = tempos[-1]
-        if passo % passo_saida == 0: quadros.append(T_novo.x.array.copy())
+        if guardar_quadros and n % passo_saida == 0: quadros.append(T_novo.x.array.copy())
+        if t_max[-1] >= temperatura_fusao:
+            tempo_fusao = tempos[-2] + passo * (temperatura_fusao - t_max[-2]) / (t_max[-1] - t_max[-2])
+            break
     return V, np.array(tempos), np.array(t_max), np.array(quadros), reavaliacoes, tempo_fusao
 
 
@@ -253,6 +259,21 @@ def plotar_curva_temperatura(curvas, arquivo):
     for nome, (tempos, t_max) in curvas.items(): ax.plot(tempos, t_max - 273.15, label=nome)
     ax.axhline(temperatura_fusao - 273.15, color="r", ls="--", label="fusao do estanho")
     ax.set_xlabel("t [s]"); ax.set_ylabel("T maxima [C]"); ax.grid(alpha=0.3); ax.legend()
+    fig.savefig(arquivo, dpi=150, bbox_inches="tight")
+
+
+def plotar_tempo_corrente(multiplos, t_des, t_aco, arquivo):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    x = 100 * np.array(multiplos)
+    fig, ax = plt.subplots(figsize=(7, 5))
+    ax.plot(x, [np.nan if t is None else t for t in t_des], "o-", label="simulacao desacoplada")
+    ax.plot(x, [np.nan if t is None else t for t in t_aco], "s-", label="simulacao acoplada")
+    for k, (m, (t_min, t_mx)) in enumerate(janelas_datasheet.items()):
+        ax.vlines(100 * m, max(t_min, 1e-3), t_mx, colors="k", lw=6, alpha=0.35, label="datasheet (min a max)" if k == 0 else None)
+    ax.set_xscale("log"); ax.set_yscale("log"); ax.grid(alpha=0.3, which="both")
+    ax.set_xlabel("corrente [% da nominal]"); ax.set_ylabel("tempo ate a fusao [s]"); ax.legend()
     fig.savefig(arquivo, dpi=150, bbox_inches="tight")
 
 
@@ -300,19 +321,24 @@ if __name__ == "__main__":
     f_celula = f_joule.x.array[f_joule.function_space.dofmap.list[:, 0]]
     plotar_campo(dict(xy=xy, tri=tri, z=phi.x.array), f"{pasta_resultados}/potencial.png", "phi [V]")
     plotar_campo(dict(xy=xy, tri=tri, z=f_celula), f"{pasta_resultados}/fonte_joule.png", "f [W/m3]", por_celula=True)
-    exportar_pos(f"{pasta_resultados}/campos.pos", {"phi": phi.x.array[tri], "f_joule": np.repeat(f_celula[:, None], 3, axis=1)}, xy, tri)
+    exportar_pos(f"{pasta_resultados}/campos.pos", {"phi": (phi.x.array[tri], None), "f_joule": (np.repeat(f_celula[:, None], 3, axis=1), None)}, xy, tri)
 
-    V_t, tempos, t_des, q_des, _, fusao_des = simular_termico(dominio, tags_face, f_joule)
-    _, _, t_aco, q_aco, n_reav, fusao_aco = simular_termico(dominio, tags_face, f_joule, acoplado=True)
-    _, _, t_aco_ref, _, n_reav_ref, fusao_ref = simular_termico(dominio, tags_face, f_joule, acoplado=True, tolerancia=0.0)
     em_c = lambda t: float(t) - 273.15
-    marcos = [round(em_c(t_aco[int(round(t / passo_tempo))]), 1) for t in (1, 2, 5, 10, 20) if t <= tempo_final]
-    print(f"desacoplado: T max final {em_c(t_des[-1]):.2f} C  fusao em: {fusao_des}")
-    print(f"acoplado (tol {tolerancia_sigma:.0%}): T max final {em_c(t_aco[-1]):.2f} C  reavaliacoes: {n_reav}  fusao em: {fusao_aco}")
-    print(f"acoplado (todo passo): T max final {em_c(t_aco_ref[-1]):.2f} C  reavaliacoes: {n_reav_ref}  fusao em: {fusao_ref}")
-    print(f"diferenca acoplado tol x todo passo: {abs(t_aco[-1] - t_aco_ref[-1]):.3f} K  acoplado - desacoplado: {t_aco[-1] - t_des[-1]:.2f} K  fusao do estanho: {em_c(temperatura_fusao):.2f} C")
-    print("acoplado, T max [C] em 1, 2, 5, 10, 20 s:", marcos)
-    np.savetxt(f"{pasta_resultados}/temperatura.csv", np.c_[tempos, t_des, t_aco, t_aco_ref], delimiter=",", header="t_s,T_max_desacoplado_K,T_max_acoplado_K,T_max_acoplado_todo_passo_K", comments="")
-    plotar_curva_temperatura({"desacoplado": (tempos, t_des), f"acoplado (tol {tolerancia_sigma:.0%})": (tempos, t_aco), "acoplado (todo passo)": (tempos, t_aco_ref)}, f"{pasta_resultados}/temperatura.png")
+    V_t, tempos_d, t_d, q_d, _, fusao_d = simular_termico(dominio, tags_face, f_joule, corrente_nominal, guardar_quadros=True)
+    _, tempos_a, t_a, q_a, n_reav, fusao_a = simular_termico(dominio, tags_face, f_joule, corrente_nominal, acoplado=True, guardar_quadros=True)
+    _, _, _, _, n_reav_ref, fusao_ref = simular_termico(dominio, tags_face, f_joule, corrente_nominal, acoplado=True, tolerancia=0.0)
+    print(f"{corrente_nominal:.0f} A desacoplado: fusao em {fusao_d} s")
+    print(f"{corrente_nominal:.0f} A acoplado (tol {tolerancia_sigma:.0%}): fusao em {fusao_a} s, {n_reav} reavaliacoes")
+    print(f"{corrente_nominal:.0f} A acoplado (todo passo): fusao em {fusao_ref} s, {n_reav_ref} reavaliacoes")
+    plotar_curva_temperatura({"desacoplado": (tempos_d, t_d), "acoplado": (tempos_a, t_a)}, f"{pasta_resultados}/temperatura.png")
     xy_t, tri_t = V_t.tabulate_dof_coordinates()[:, :2], V_t.dofmap.list
-    exportar_pos(f"{pasta_resultados}/temperatura.pos", {"T_desacoplado": q_des[:, tri_t] - 273.15, "T_acoplado": q_aco[:, tri_t] - 273.15}, xy_t, tri_t, tempos[::passo_saida])
+    exportar_pos(f"{pasta_resultados}/temperatura.pos", {"T_desacoplado": (q_d[:, tri_t] - 273.15, tempos_d[::passo_saida]), "T_acoplado": (q_a[:, tri_t] - 273.15, tempos_a[::passo_saida])}, xy_t, tri_t)
+
+    t_des, t_aco = [], []
+    for m in multiplos_corrente:
+        t_des.append(simular_termico(dominio, tags_face, f_joule, m * corrente_nominal)[5])
+        t_aco.append(simular_termico(dominio, tags_face, f_joule, m * corrente_nominal, acoplado=True)[5])
+        janela = janelas_datasheet.get(m, "sem janela" if m != 1.0 else "nao abre")
+        print(f"{100 * m:5.0f}% ({m * corrente_nominal:6.1f} A)  desacoplado: {t_des[-1]}  acoplado: {t_aco[-1]}  datasheet: {janela}")
+    np.savetxt(f"{pasta_resultados}/tempo_fusao.csv", np.c_[multiplos_corrente, np.array(multiplos_corrente) * corrente_nominal, [np.nan if t is None else t for t in t_des], [np.nan if t is None else t for t in t_aco]], delimiter=",", header="multiplo,corrente_A,t_fusao_desacoplado_s,t_fusao_acoplado_s", comments="")
+    plotar_tempo_corrente(multiplos_corrente, t_des, t_aco, f"{pasta_resultados}/tempo_corrente.png")
