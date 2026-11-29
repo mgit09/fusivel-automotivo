@@ -18,6 +18,9 @@ temperatura_fusao = 505.08
 temperatura_ambiente = 298.15
 coef_conveccao = 10.0
 corrente_nominal = 15.0
+passo_tempo = 1.0
+tempo_final = 600.0
+passo_saida = 10
 pasta_resultados = "resultados"
 
 largura_espelho = 14.4
@@ -188,14 +191,58 @@ def calcular_joule(dominio, sigma, phi):
     return f
 
 
-def exportar_pos(arquivo, campos, xy, tri):
+def exportar_pos(arquivo, campos, xy, tri, tempos=None):
     with open(arquivo, "w") as a:
         for nome, valores in campos.items():
+            valores = np.asarray(valores)
+            if valores.ndim == 2: valores = valores[None]
             a.write(f'View "{nome}" {{\n')
-            for celula, v in zip(tri, valores):
+            for k, celula in enumerate(tri):
                 coords = ",".join(f"{x:.6e},{y:.6e},0" for x, y in xy[celula])
-                a.write(f"ST({coords}){{{','.join(f'{q:.6e}' for q in v)}}};\n")
+                a.write(f"ST({coords}){{{','.join(f'{q:.6e}' for q in valores[:, k, :].ravel())}}};\n")
+            if valores.shape[0] > 1: a.write(f"TIME{{{','.join(f'{t:.6e}' for t in tempos)}}};\n")
             a.write("};\n")
+
+
+def simular_termico(dominio, tags_face, f_joule):
+    import ufl
+    from dolfinx import fem, default_scalar_type as escalar
+    from dolfinx.fem.petsc import LinearProblem
+    V = fem.functionspace(dominio, ("Lagrange", 1))
+    dx, ds = ufl.Measure("dx", dominio), ufl.Measure("ds", dominio, subdomain_data=tags_face)
+    T_ant, T_novo = fem.Function(V), fem.Function(V)
+    T_ant.x.array[:] = temperatura_ambiente
+    T_novo.x.array[:] = temperatura_ambiente
+    T, v = ufl.TrialFunction(V), ufl.TestFunction(V)
+    c, perda = densidade * calor_especifico / passo_tempo, 2.0 * coef_conveccao / espessura
+    a = (c * T * v + condutividade_termica * ufl.dot(ufl.grad(T), ufl.grad(v)) + perda * T * v) * dx + coef_conveccao * T * v * ds(tag_livre)
+    L = (c * T_ant * v + f_joule * v + perda * temperatura_ambiente * v) * dx + coef_conveccao * temperatura_ambiente * v * ds(tag_livre)
+    facetas_contato = np.concatenate([tags_face.find(tag_entrada), tags_face.find(tag_saida)])
+    bc = fem.dirichletbc(escalar(temperatura_ambiente), fem.locate_dofs_topological(V, dominio.topology.dim - 1, facetas_contato), V)
+    opcoes = {"ksp_type": "preonly", "pc_type": "lu"}
+    try:
+        problema = LinearProblem(a, L, bcs=[bc], u=T_novo, petsc_options=opcoes, petsc_options_prefix="termico_")
+    except TypeError:
+        problema = LinearProblem(a, L, bcs=[bc], u=T_novo, petsc_options=opcoes)
+    tempos, t_max, quadros = [0.0], [temperatura_ambiente], [T_novo.x.array.copy()]
+    for passo in range(1, int(round(tempo_final / passo_tempo)) + 1):
+        problema.solve()
+        T_ant.x.array[:] = T_novo.x.array
+        tempos.append(passo * passo_tempo)
+        t_max.append(T_novo.x.array.max())
+        if passo % passo_saida == 0: quadros.append(T_novo.x.array.copy())
+    return V, np.array(tempos), np.array(t_max), np.array(quadros)
+
+
+def plotar_curva_temperatura(tempos, t_max, arquivo):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.plot(tempos, t_max - 273.15, label="T maxima")
+    ax.axhline(temperatura_fusao - 273.15, color="r", ls="--", label="fusao do estanho")
+    ax.set_xlabel("t [s]"); ax.set_ylabel("T [C]"); ax.grid(alpha=0.3); ax.legend()
+    fig.savefig(arquivo, dpi=150, bbox_inches="tight")
 
 
 def plotar_campo(valores, arquivo, rotulo, por_celula=False):
@@ -243,3 +290,11 @@ if __name__ == "__main__":
     plotar_campo(dict(xy=xy, tri=tri, z=phi.x.array), f"{pasta_resultados}/potencial.png", "phi [V]")
     plotar_campo(dict(xy=xy, tri=tri, z=f_celula), f"{pasta_resultados}/fonte_joule.png", "f [W/m3]", por_celula=True)
     exportar_pos(f"{pasta_resultados}/campos.pos", {"phi": phi.x.array[tri], "f_joule": np.repeat(f_celula[:, None], 3, axis=1)}, xy, tri)
+
+    V_t, tempos, t_max, quadros = simular_termico(dominio, tags_face, f_joule)
+    print(f"desacoplado: T max final {t_max[-1] - 273.15:.2f} C ({t_max[-1]:.2f} K) em t = {tempos[-1]:.0f} s  fusao: {temperatura_fusao - 273.15:.2f} C")
+    print("T max [C] em 10, 30, 60, 120, 300 s:", [round(t_max[int(round(t / passo_tempo))] - 273.15, 1) for t in (10, 30, 60, 120, 300) if t <= tempo_final])
+    np.savetxt(f"{pasta_resultados}/temperatura_desacoplado.csv", np.c_[tempos, t_max], delimiter=",", header="t_s,T_max_K", comments="")
+    plotar_curva_temperatura(tempos, t_max, f"{pasta_resultados}/temperatura_desacoplado.png")
+    xy_t, tri_t = V_t.tabulate_dof_coordinates()[:, :2], V_t.dofmap.list
+    exportar_pos(f"{pasta_resultados}/temperatura.pos", {"T_celsius": quadros[:, tri_t] - 273.15}, xy_t, tri_t, tempos[::passo_saida])
