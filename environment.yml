@@ -10,7 +10,5 @@ dependencies:
   - petsc4py
   - python-gmsh
   - gmsh
-  - pyvista
   - matplotlib
   - numpy
-  - scipy
