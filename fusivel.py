@@ -21,7 +21,8 @@ corrente_nominal = 40.0
 passo_tempo_ref = 0.004
 tempo_maximo = 10.0
 passo_saida = 1
-tolerancia_sigma = 0.01
+tolerancia_sigma = 0.02
+tolerancias_estudo = [0.0, 0.01, 0.02, 0.05, 0.10]
 multiplos_corrente = [1.0, 1.2, 1.35, 1.6, 2.0, 2.5, 3.5, 5.0, 6.0]
 janelas_datasheet = {1.35: (0.75, 600.0), 1.60: (0.25, 50.0), 2.00: (0.15, 5.0), 3.50: (0.08, 0.5), 6.00: (0.0, 0.15)}
 pasta_resultados = "resultados"
@@ -326,10 +327,11 @@ if __name__ == "__main__":
     em_c = lambda t: float(t) - 273.15
     V_t, tempos_d, t_d, q_d, _, fusao_d = simular_termico(dominio, tags_face, f_joule, corrente_nominal, guardar_quadros=True)
     _, tempos_a, t_a, q_a, n_reav, fusao_a = simular_termico(dominio, tags_face, f_joule, corrente_nominal, acoplado=True, guardar_quadros=True)
-    _, _, _, _, n_reav_ref, fusao_ref = simular_termico(dominio, tags_face, f_joule, corrente_nominal, acoplado=True, tolerancia=0.0)
     print(f"{corrente_nominal:.0f} A desacoplado: fusao em {fusao_d} s")
     print(f"{corrente_nominal:.0f} A acoplado (tol {tolerancia_sigma:.0%}): fusao em {fusao_a} s, {n_reav} reavaliacoes")
-    print(f"{corrente_nominal:.0f} A acoplado (todo passo): fusao em {fusao_ref} s, {n_reav_ref} reavaliacoes")
+    for tol in tolerancias_estudo:
+        r = simular_termico(dominio, tags_face, f_joule, corrente_nominal, acoplado=True, tolerancia=tol)
+        print(f"  tolerancia {tol:4.0%}: fusao em {r[5]:.5f} s, {r[4]} reavaliacoes")
     plotar_curva_temperatura({"desacoplado": (tempos_d, t_d), "acoplado": (tempos_a, t_a)}, f"{pasta_resultados}/temperatura.png")
     xy_t, tri_t = V_t.tabulate_dof_coordinates()[:, :2], V_t.dofmap.list
     exportar_pos(f"{pasta_resultados}/temperatura.pos", {"T_desacoplado": (q_d[:, tri_t] - 273.15, tempos_d[::passo_saida]), "T_acoplado": (q_a[:, tri_t] - 273.15, tempos_a[::passo_saida])}, xy_t, tri_t)
